@@ -4,35 +4,44 @@
 *******************************************************************************/
 #include "NumericKeypadComponent.hpp"
 
+#include "NumberComponent.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <iomanip>
+#include <sstream>
+
+const Colour NumericKeypadComponent::CONFIRM_KEY_COLOUR(0xff2e7d32);
+const Colour NumericKeypadComponent::CANCEL_KEY_COLOUR(0xffc62828);
 
 NumericKeypadComponent::NumericKeypadComponent(double initialValue,
                                                double minimumValue,
                                                double maximumValue,
                                                std::uint8_t numberOfDecimals,
+                                               bool truncate,
                                                juce::juce_wchar decimalSeparator) :
+  initial(initialValue),
   minimum(std::min(minimumValue, maximumValue)),
   maximum(std::max(minimumValue, maximumValue)),
   decimals(numberOfDecimals),
   separator(decimalSeparator)
 {
-	entry = String(initialValue, static_cast<int>(decimals));
+	entry = to_text(NumberComponent::round_to_decimals(initialValue, decimals, truncate), decimals);
 
 	entryLabel.setJustificationType(Justification::centredRight);
-	entryLabel.setFont(Font(32.0f, Font::bold));
+	entryLabel.setFont(Font(FontOptions(32.0f, Font::bold).withMetricsKind(TypefaceMetricsKind::legacy)));
 	addAndMakeVisible(entryLabel);
 
 	rangeLabel.setJustificationType(Justification::centredRight);
-	rangeLabel.setFont(Font(13.0f));
-	rangeLabel.setText("Range " + String(minimum, static_cast<int>(decimals)).replaceCharacter('.', separator) +
-	                     " to " + String(maximum, static_cast<int>(decimals)).replaceCharacter('.', separator),
+	rangeLabel.setFont(Font(FontOptions(13.0f).withMetricsKind(TypefaceMetricsKind::legacy)));
+	rangeLabel.setText(TRANS("Range {minimum} to {maximum}")
+	                     .replace("{minimum}", to_text(minimum, decimals).replaceCharacter('.', separator))
+	                     .replace("{maximum}", to_text(maximum, decimals).replaceCharacter('.', separator)),
 	                   dontSendNotification);
 	addAndMakeVisible(rangeLabel);
 
-	// Built row by row exactly as they are laid out: three digits then an editing key.
-	// The digits are ordered like a telephone keypad, which is what an operator expects.
+	// resized() places the keys in the order they are added
 	const char *digitRows[3] = { "789", "456", "123" };
 	std::function<void()> editActions[3] = {
 		[this]() { backspace(); },
@@ -45,7 +54,7 @@ NumericKeypadComponent::NumericKeypadComponent(double initialValue,
 		}
 	};
 	const char *editLabels[3] = { "\xe2\x8c\xab", "C", "\xe2\x9c\x95" };
-	const char *editTooltips[3] = { "Backspace", "Clear the entry", "Cancel" };
+	const char *editTooltips[3] = { NEEDS_TRANS("Backspace"), NEEDS_TRANS("Clear the entry"), NEEDS_TRANS("Cancel") };
 
 	for (int row = 0; row < 3; row++)
 	{
@@ -56,22 +65,22 @@ NumericKeypadComponent::NumericKeypadComponent(double initialValue,
 		}
 
 		auto *editKey = add_key(String::fromUTF8(editLabels[row]), editActions[row]);
-		editKey->setTooltip(editTooltips[row]);
+		editKey->setTooltip(TRANS(editTooltips[row]));
 	}
-	keys.getLast()->setColour(TextButton::buttonColourId, Colour(0xffc62828));
+	keys.getLast()->setColour(TextButton::buttonColourId, CANCEL_KEY_COLOUR);
 
-	// Bottom row: sign, zero, decimal point and confirm
 	auto *signKey = add_key("+/-", [this]() {
+		edited = true;
 		entry = entry.startsWith("-") ? entry.substring(1) : ("-" + entry);
 		refresh_display();
 	});
-	signKey->setTooltip("Change the sign");
+	signKey->setTooltip(TRANS("Change the sign"));
 	signKey->setEnabled(minimum < 0.0); // Pointless when the object cannot represent a negative value
 	add_key("0", [this]() { append('0'); });
 	add_key(String::charToString(separator), [this]() { append('.'); })->setEnabled(0 != decimals);
 	confirmKey = add_key(String::fromUTF8("\xe2\x9c\x93"), [this]() { confirm(); });
-	confirmKey->setTooltip("Confirm");
-	confirmKey->setColour(TextButton::buttonColourId, Colour(0xff2e7d32));
+	confirmKey->setTooltip(TRANS("Confirm"));
+	confirmKey->setColour(TextButton::buttonColourId, CONFIRM_KEY_COLOUR);
 
 	setWantsKeyboardFocus(true);
 	refresh_display();
@@ -92,11 +101,18 @@ TextButton *NumericKeypadComponent::add_key(const String &text, std::function<vo
 	return key;
 }
 
+String NumericKeypadComponent::to_text(double value, std::uint8_t decimals)
+{
+	// Without decimals, String(value, 0) writes 1234567 as "1.23457e+06"
+	std::ostringstream text;
+	text << std::setprecision(15) << value;
+	return (0 == decimals) ? String(text.str()) : String(value, static_cast<int>(decimals));
+}
+
 void NumericKeypadComponent::append(juce::juce_wchar character)
 {
-	// The displayed entry is the object's current value until the operator actually types
-	// something - the first digit or decimal point overwrites it instead of appending to it,
-	// matching what a touch typist expects instead of requiring an explicit Clear press first.
+	edited = true;
+
 	if (!hasTypedSinceOpening)
 	{
 		hasTypedSinceOpening = true;
@@ -105,7 +121,6 @@ void NumericKeypadComponent::append(juce::juce_wchar character)
 
 	if ('.' == character)
 	{
-		// Only one decimal point, and only when the object actually displays decimals
 		if ((0 == decimals) || entry.containsChar('.'))
 		{
 			return;
@@ -122,7 +137,6 @@ void NumericKeypadComponent::append(juce::juce_wchar character)
 		}
 	}
 
-	// A lone leading zero is replaced rather than appended to
 	if (entry.equalsIgnoreCase("0") && ('.' != character))
 	{
 		entry = String::charToString(character);
@@ -140,6 +154,7 @@ void NumericKeypadComponent::append(juce::juce_wchar character)
 
 void NumericKeypadComponent::backspace()
 {
+	edited = true;
 	if (entry.isNotEmpty())
 	{
 		entry = entry.dropLastCharacters(1);
@@ -149,6 +164,7 @@ void NumericKeypadComponent::backspace()
 
 void NumericKeypadComponent::clear()
 {
+	edited = true;
 	entry.clear();
 	refresh_display();
 }
@@ -159,6 +175,11 @@ void NumericKeypadComponent::confirm()
 	{
 		onConfirm();
 	}
+}
+
+bool NumericKeypadComponent::is_edited() const
+{
+	return edited;
 }
 
 bool NumericKeypadComponent::has_value() const
@@ -186,16 +207,16 @@ void NumericKeypadComponent::refresh_display()
 
 double NumericKeypadComponent::get_value() const
 {
-	const double typed = entry.isEmpty() ? 0.0 : entry.getDoubleValue();
-
-	return std::min(std::max(typed, minimum), maximum);
+	return std::min(std::max(entry.getDoubleValue(), minimum), maximum);
 }
 
 bool NumericKeypadComponent::is_within_range() const
 {
-	const double typed = entry.isEmpty() ? 0.0 : entry.getDoubleValue();
+	const double value = edited ? entry.getDoubleValue() : initial;
 
-	return (typed >= minimum) && (typed <= maximum);
+	// The limits are scaled values, so allow for double rounding, but less than one step
+	const double tolerance = std::min(1e-9 * std::max(std::abs(minimum), std::abs(maximum)), 0.1 * std::pow(10.0, -static_cast<int>(decimals)));
+	return (value >= minimum - tolerance) && (value <= maximum + tolerance);
 }
 
 void NumericKeypadComponent::paint(Graphics &graphics)
@@ -262,7 +283,8 @@ bool NumericKeypadComponent::keyPressed(const KeyPress &key)
 	return true;
 }
 
-Font NumericKeypadComponent::KeyLookAndFeel::getTextButtonFont(TextButton &, int buttonHeight)
+Font NumericKeypadComponent::KeyLookAndFeel::getTextButtonFont(TextButton &button, int buttonHeight)
 {
-	return Font(static_cast<float>(buttonHeight) * 0.42f);
+	// The shorter side, so a tall narrow key (the input list's page keys) still fits its label
+	return Font(FontOptions(static_cast<float>(std::min(buttonHeight, button.getWidth())) * 0.42f).withMetricsKind(TypefaceMetricsKind::legacy));
 }

@@ -20,6 +20,18 @@ class NumberComponent : public TextDrawingComponent
 public:
 	NumberComponent(std::shared_ptr<isobus::VirtualTerminalServerManagedWorkingSet> workingSet);
 
+	/// @brief Returns the decimal a pool's float scale was written as
+	/// @param[in] scale The object's scale
+	/// @returns The shortest decimal that reads back as the same float
+	static double get_decimal_scale(float scale);
+
+	/// @brief Rounds or truncates a value to a number of decimals
+	/// @param[in] value The scaled value
+	/// @param[in] decimals The number of decimals kept, negative to round left of the decimal point
+	/// @param[in] truncate True to truncate, false to round
+	/// @returns The value as it is shown
+	static double round_to_decimals(double value, double decimals, bool truncate);
+
 protected:
 	void paintNumber(Graphics &g, bool enabled = true);
 

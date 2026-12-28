@@ -8,6 +8,7 @@
 //================================================================================================
 #include "StringEncodingConversions.hpp"
 
+#include <algorithm>
 #include <cstdint>
 
 // Tables below courtesy of Tutf8e, used under MIT License
@@ -200,7 +201,59 @@ static void add_character(std::uint16_t character, std::string &output)
 	}
 }
 
-void convert_string_to_utf_8(SourceEncoding encoding, const std::string &input, std::string &output, bool autoWrappingEnabled)
+bool encode_character(SourceEncoding encoding, std::uint32_t codePoint, std::uint8_t &output)
+{
+	auto table = getTable(encoding);
+
+	// 0xFFFF marks the codes an encoding leaves undefined
+	for (std::uint16_t i = 0; (i < 256) && (codePoint < 0xFFFF); i++)
+	{
+		if (table[i] == codePoint)
+		{
+			output = static_cast<std::uint8_t>(i);
+			return true;
+		}
+	}
+	return false;
+}
+
+std::string encode_string(const std::u16string &text, SourceEncoding encoding, bool isWideString, std::size_t length)
+{
+	std::string output = isWideString ? "\xFF\xFE" : "";
+
+	for (const char16_t unit : text)
+	{
+		std::uint8_t byte = 0;
+
+		if (isWideString)
+		{
+			output.push_back(static_cast<char>(unit & 0xFF));
+			output.push_back(static_cast<char>(unit >> 8));
+		}
+		else if (encode_character(encoding, unit, byte))
+		{
+			output.push_back(static_cast<char>(byte));
+		}
+	}
+
+	output.resize(std::min(output.size(), length));
+
+	// The cut can split a surrogate pair, and its first half alone is not a character
+	const std::size_t wholeUnitBytes = output.size() - (output.size() % 2);
+	if (isWideString && (0 != wholeUnitBytes) && (0xD8 == (static_cast<std::uint8_t>(output[wholeUnitBytes - 1]) & 0xFC)))
+	{
+		output.resize(wholeUnitBytes - 2);
+	}
+
+	// A WideString space is 0x20 0x00. An odd last byte is ignored, but counts towards the length.
+	while (output.size() < length)
+	{
+		output.push_back((isWideString && (1 == (output.size() % 2))) ? '\0' : ' ');
+	}
+	return output;
+}
+
+void convert_string_to_utf_8(SourceEncoding encoding, const std::string &input, std::string &output)
 {
 	auto table = getTable(encoding);
 	auto input_length = input.size();
@@ -211,25 +264,13 @@ void convert_string_to_utf_8(SourceEncoding encoding, const std::string &input, 
 		std::uint16_t newCharacter = table[encodedChar];
 
 		if (((static_cast<std::uint8_t>(encodedChar) >= 0x7F) &&
-		     (static_cast<std::uint8_t>(encodedChar) <= 0xA0)) ||
+		     (static_cast<std::uint8_t>(encodedChar) < 0xA0)) ||
 		    ((static_cast<std::uint8_t>(encodedChar) < 0x20) &&
 		     (0x0A != static_cast<std::uint8_t>(encodedChar)) &&
 		     (0x0D != static_cast<std::uint8_t>(encodedChar))))
 		{
 			// We ignore the character because unsupported control characters are not supposed to take
 			// up any room in the presentation of a string
-		}
-		else if (0xAD == (static_cast<std::uint8_t>(encodedChar))) // // Soft Hyphen wraps in ISO 11783
-		{
-			if (autoWrappingEnabled)
-			{
-				add_character(newCharacter, output); // The soft hyphen is drawn when wrapping on it occurs
-				add_character(table[0x0A], output); // Line feed
-			}
-			else
-			{
-				// If not wrapping, the soft hyphen is not shown
-			}
 		}
 		else
 		{
