@@ -1,4 +1,4 @@
-set(CAN_STACK_GIT_TAG 783124042f84fb331cea5b14129d9dd173eba5e0)
+set(CAN_STACK_GIT_TAG c7037ac28bebeaf4c888b743dc64b10b4c0329d7)
 if(NOT TARGET isobus::Isobus)
   include(FetchContent)
   FetchContent_Declare(
