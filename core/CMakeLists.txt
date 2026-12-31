@@ -1,5 +1,6 @@
 add_library(
   AgISOVTCore STATIC
+  src/AuxOConverter.cpp
   src/AuxiliaryPressDetector.cpp
   src/CANAdapterMatch.cpp
   src/SoftKeyMaskDimensions.cpp
